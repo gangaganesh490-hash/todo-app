@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>To-Do</title>
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;font:15px/1.5 Sora,system-ui,sans-serif;color:#1d1b3a;background:linear-gradient(150deg,#3b2f8f,#7b4bc4 50%,#f08a7e) fixed}
+main{max-width:680px;margin:auto;padding:40px 16px}
+h1{color:#fff;font-size:2.6rem;margin:0}
+#count{color:#fff;margin:0 0 20px}
+.panel{background:#fffffff0;border-radius:18px;padding:16px;box-shadow:0 16px 40px #1d1b3a44;margin-bottom:16px}
+form,.tools,li{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+input,select,button{font:inherit;color:inherit;background:#fff;border:1px solid #d6d2ee;border-radius:10px;padding:9px 12px}
+#title,#search{flex:1;min-width:180px}
+button{cursor:pointer}
+.primary,[aria-pressed=true]{background:#4b37b5;border-color:#4b37b5;color:#fff}
+:focus-visible{outline:3px solid #f0a23c}
+ul{list-style:none;margin:0;padding:0}
+li{padding:12px 0;border-bottom:1px solid #e6e3f5}
+li:last-child{border:0}
+li input{width:20px;height:20px;accent-color:#4b37b5}
+.text{flex:1;min-width:160px;overflow-wrap:anywhere}
+.text small{display:block;color:#66628a}
+.done strong{text-decoration:line-through;opacity:.55}
+.high{border-left:5px solid #d6455d;padding-left:10px}
+.medium{border-left:5px solid #e59a22;padding-left:10px}
+.low{border-left:5px solid #2a9d80;padding-left:10px}
+#error{color:#a3132f;margin:8px 0 0}
+#error:empty{display:none}
+@media(max-width:520px){form>*{width:100%}.text{min-width:0}}
+</style>
+</head>
+<body>
+<main>
+  <h1>To-Do</h1>
+  <p id="count"></p>
+  <div class="panel">
+    <form id="form">
+      <input id="title" placeholder="What needs doing?" aria-label="Task" maxlength="200" required>
+      <select id="priority" aria-label="Priority"><option value="low">Low</option><option value="medium" selected>Medium</option><option value="high">High</option></select>
+      <input id="due" type="date" aria-label="Due date">
+      <button class="primary" id="save">Add task</button>
+      <button type="button" id="cancel" hidden>Cancel</button>
+    </form>
+    <p id="error" role="alert"></p>
+  </div>
+  <div class="panel tools">
+    <input id="search" type="search" placeholder="Search tasks" aria-label="Search tasks">
+    <button data-filter="all" aria-pressed="true">All</button>
+    <button data-filter="active" aria-pressed="false">Active</button>
+    <button data-filter="done" aria-pressed="false">Done</button>
+  </div>
+  <div class="panel"><ul id="list"></ul></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let todos = [], filter = 'all', editing = null;
+
+async function api(url, method = 'GET', body) {
+  const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+  const data = res.status === 204 ? null : await res.json();
+  if (!res.ok) throw new Error(data.error);
+  return data;
+}
+
+async function run(action) {
+  try {
+    $('error').textContent = '';
+    await action();
+    todos = await api('/api/todos');
+    render();
+  } catch (e) { $('error').textContent = e.message; }
+}
+
+function el(tag, text, props = {}) {
+  return Object.assign(document.createElement(tag), { textContent: text }, props);
+}
+
+function render() {
+  const q = $('search').value.toLowerCase();
+  const shown = todos.filter(t => (filter === 'all' || t.done === (filter === 'done')) && t.title.toLowerCase().includes(q));
+  $('count').textContent = `${todos.filter(t => !t.done).length} left of ${todos.length}`;
+  $('list').replaceChildren(...shown.map(t => {
+    const li = el('li', '', { className: t.priority + (t.done ? ' done' : '') });
+    const box = el('input', '', { type: 'checkbox', checked: t.done, ariaLabel: 'Done: ' + t.title });
+    box.onchange = () => run(() => api('/api/todos/' + t.id, 'PUT', { ...t, done: box.checked }));
+    const text = el('div', '', { className: 'text' });
+    text.append(el('strong', t.title), el('small', `${t.priority} priority${t.due ? ', due ' + t.due : ''}`));
+    const edit = el('button', 'Edit');
+    edit.onclick = () => {
+      editing = t;
+      $('title').value = t.title; $('priority').value = t.priority; $('due').value = t.due || '';
+      $('save').textContent = 'Save task'; $('cancel').hidden = false; $('title').focus();
+    };
+    const del = el('button', 'Delete');
+    del.onclick = () => confirm('Delete this task?') && run(async () => {
+      await api('/api/todos/' + t.id, 'DELETE');
+      if (editing?.id === t.id) reset();
+    });
+    li.append(box, text, edit, del);
+    return li;
+  }));
+  if (!shown.length) $('list').append(el('li', todos.length ? 'No tasks match.' : 'No tasks yet. Add your first one.'));
+}
+
+function reset() {
+  editing = null;
+  $('form').reset();
+  $('save').textContent = 'Add task';
+  $('cancel').hidden = true;
+}
+
+$('form').onsubmit = e => {
+  e.preventDefault();
+  run(async () => {
+    const body = { title: $('title').value, priority: $('priority').value, due: $('due').value, done: editing?.done ?? false };
+    await api('/api/todos' + (editing ? '/' + editing.id : ''), editing ? 'PUT' : 'POST', body);
+    reset();
+  });
+};
+$('cancel').onclick = reset;
+$('search').oninput = render;
+document.querySelectorAll('[data-filter]').forEach(b => b.onclick = () => {
+  filter = b.dataset.filter;
+  document.querySelectorAll('[data-filter]').forEach(x => x.setAttribute('aria-pressed', x === b));
+  render();
+});
+run(() => {});
+</script>
+</body>
+</html>
